@@ -1,0 +1,36 @@
+import ccxt
+import pandas as pd
+from datetime import datetime, timedelta
+
+exchange = ccxt.binance()
+symbol = 'BTC/USDT'
+timeframe = '1m'
+
+end = datetime.now()
+since = exchange.parse8601((end - timedelta(days=35)).isoformat())
+
+ohlcv = []
+while True:
+    batch = exchange.fetch_ohlcv(symbol, timeframe, since, limit=1000)
+    if not batch: break
+    ohlcv.extend(batch)
+    since = batch[-1][0] + 60000
+    if len(batch) < 1000: break
+
+df = pd.DataFrame(ohlcv, columns=['ts','o','h','l','close','v'])
+df['ts'] = pd.to_datetime(df['ts'], unit='ms')
+df.set_index('ts', inplace=True)
+
+df['ema3'] = df['close'].ewm(span=3, adjust=False).mean()
+df['ema6'] = df['close'].ewm(span=6, adjust=False).mean()
+
+df['position'] = (df['ema3'] > df['ema6']).astype(int)
+df['ret'] = df['close'].pct_change()
+df['strat_ret'] = df['position'].shift(1) * df['ret']
+
+df['date'] = df.index.date
+daily_pnl = df.groupby('date')['strat_ret'].sum() * 100
+
+print('Daily PNL %:')
+print(daily_pnl.round(2))
+print('\nTotal PNL %:', daily_pnl.sum().round(2))
